@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=UniversalCut
+Comment=Standalone Cut & Plot Studio for TraceDraw and HPGL Plotters
+Exec=universalcut
+Icon=universalcut
+Terminal=false
+Categories=Graphics;VectorGraphics;Utility;
+Keywords=plotter;cutter;hpgl;jinka;tracedraw;contour;sticker;
+StartupWMClass=org.universalcut.linux
