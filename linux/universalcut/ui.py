@@ -38,10 +38,13 @@ class MainWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application) -> None:
         super().__init__(application=app)
         self.set_title("UniversalCut — TraceDraw Cut & Plot Studio (Linux)")
-        self.set_default_size(1020, 700)
+        self.set_default_size(940, 620)
 
+        self._apply_compact_css()
         self._settings = AppSettings.load()
         self._active_doc: Optional[Path] = Path(self._settings.last_document) if self._settings.last_document else None
+        self._quick_folder: Optional[Path] = Path(self._settings.quick_folder) if self._settings.quick_folder else None
+        self._quick_files: List[Path] = []
         self._active_doc_mtime: float = 0.0
         self._raw_job: Optional[CutJob] = None
         self._processed: Optional[ProcessedJob] = None
@@ -55,6 +58,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._apply_settings_to_ui()
         self._refresh_tracedraw_status()
         self._refresh_devices()
+        self._refresh_quick_folder()
         self._suppress_preview = False
 
         if self._active_doc and self._active_doc.exists():
@@ -63,6 +67,23 @@ class MainWindow(Gtk.ApplicationWindow):
         # Poll active document mtime every 1.5s for TraceDraw auto-reload
         GLib.timeout_add(1500, self._poll_active_document)
         self.connect("close-request", self._on_close_request)
+
+    def _apply_compact_css(self) -> None:
+        css = b"""
+        button { min-height: 24px; padding: 2px 8px; }
+        entry, spinbutton, dropdown > button { min-height: 24px; padding: 1px 6px; }
+        notebook > header > tabs > tab { padding: 3px 8px; min-height: 24px; }
+        checkbutton { min-height: 22px; }
+        frame > label { font-size: 0.9em; font-weight: 600; }
+        list row { padding: 2px 6px; min-height: 22px; }
+        """
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
 
     def _build_ui(self) -> None:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -73,23 +94,23 @@ class MainWindow(Gtk.ApplicationWindow):
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         lbl_t = Gtk.Label(label="UniversalCut (Linux)")
         lbl_t.add_css_class("title")
-        lbl_s = Gtk.Label(label="Standalone Cut & Plot Studio • TraceDraw • TDRAW / CDR / SVG / PLT")
+        lbl_s = Gtk.Label(label="TraceDraw • TDRAW / CDR / SVG / PLT")
         lbl_s.add_css_class("subtitle")
         title_box.append(lbl_t)
         title_box.append(lbl_s)
         header.set_title_widget(title_box)
         self.set_titlebar(header)
 
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        body.set_margin_top(10)
-        body.set_margin_bottom(10)
-        body.set_margin_start(12)
-        body.set_margin_end(12)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        body.set_margin_top(6)
+        body.set_margin_bottom(6)
+        body.set_margin_start(8)
+        body.set_margin_end(8)
         body.set_vexpand(True)
         root.append(body)
 
         # Left column: Preview + Stats + Activity Log
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         left.set_hexpand(True)
         left.set_vexpand(True)
         body.append(left)
@@ -105,7 +126,7 @@ class MainWindow(Gtk.ApplicationWindow):
         left.append(lbl_log)
 
         log_scroll = Gtk.ScrolledWindow()
-        log_scroll.set_min_content_height(115)
+        log_scroll.set_min_content_height(90)
         log_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self._log_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
         self._log_buf = self._log_view.get_buffer()
@@ -113,17 +134,17 @@ class MainWindow(Gtk.ApplicationWindow):
         left.append(log_scroll)
 
         # Right column: TraceDraw status + Notebook tabs + Output footer
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        right.set_size_request(470, -1)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        right.set_size_request(430, -1)
         body.append(right)
 
         # TraceDraw Connection Frame
         conn_frame = Gtk.Frame(label="TraceDraw Connection")
-        conn_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        conn_box.set_margin_top(6)
-        conn_box.set_margin_bottom(8)
-        conn_box.set_margin_start(8)
-        conn_box.set_margin_end(8)
+        conn_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        conn_box.set_margin_top(4)
+        conn_box.set_margin_bottom(5)
+        conn_box.set_margin_start(6)
+        conn_box.set_margin_end(6)
         conn_frame.set_child(conn_box)
 
         self._lbl_td_status = Gtk.Label(label="Checking TraceDraw...", xalign=0.0)
@@ -132,12 +153,12 @@ class MainWindow(Gtk.ApplicationWindow):
         conn_box.append(self._lbl_td_status)
         conn_box.append(self._lbl_doc_info)
 
-        conn_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._chk_auto_reload = Gtk.CheckButton(label="Auto-reload on save")
+        conn_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._chk_auto_reload = Gtk.CheckButton(label="Auto-reload")
         self._chk_auto_reload.set_hexpand(True)
         btn_refresh_td = Gtk.Button(label="Refresh")
         btn_refresh_td.connect("clicked", lambda *_: self._refresh_tracedraw_status())
-        btn_launch_td = Gtk.Button(label="Open in TraceDraw")
+        btn_launch_td = Gtk.Button(label="Open TraceDraw")
         btn_launch_td.add_css_class("suggested-action")
         btn_launch_td.connect("clicked", lambda *_: self._on_launch_tracedraw())
         conn_btn_row.append(self._chk_auto_reload)
@@ -151,7 +172,7 @@ class MainWindow(Gtk.ApplicationWindow):
         nb.set_vexpand(True)
         nb.append_page(self._build_source_tab(), Gtk.Label(label="Source"))
         nb.append_page(self._build_cut_tab(), Gtk.Label(label="Cut & Blade"))
-        nb.append_page(self._build_calib_tab(), Gtk.Label(label="Calibration"))
+        nb.append_page(self._build_calib_tab(), Gtk.Label(label="Calib"))
         nb.append_page(self._build_marks_tab(), Gtk.Label(label="Marks"))
         nb.append_page(self._build_output_tab(), Gtk.Label(label="Plotter"))
         right.append(nb)
@@ -160,7 +181,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._progress = Gtk.ProgressBar()
         right.append(self._progress)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._btn_send = Gtk.Button(label="Send to Plotter")
         self._btn_send.add_css_class("suggested-action")
         self._btn_send.set_hexpand(True)
@@ -181,83 +202,164 @@ class MainWindow(Gtk.ApplicationWindow):
     def _make_spin(self, val: float, lo: float, hi: float, step: float, digits: int = 2) -> Gtk.SpinButton:
         adj = Gtk.Adjustment(value=val, lower=lo, upper=hi, step_increment=step, page_increment=step * 5)
         spin = Gtk.SpinButton(adjustment=adj, climb_rate=step, digits=digits)
-        spin.set_width_chars(7)
+        spin.set_width_chars(6)
         return spin
 
     def _build_source_tab(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_margin_top(10)
-        box.set_margin_bottom(10)
-        box.set_margin_start(10)
-        box.set_margin_end(10)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
 
-        lbl1 = Gtk.Label(label="TraceDraw Print-and-Cut Workflow", xalign=0.0)
-        lbl1.add_css_class("heading")
-        box.append(lbl1)
-
-        btn_open = Gtk.Button(label="Open .TDRAW / .CDR / .SVG / .PLT / .PDF...")
+        row_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        btn_open = Gtk.Button(label="Open File...")
         btn_open.add_css_class("suggested-action")
         btn_open.connect("clicked", lambda *_: self._on_open_file())
-        box.append(btn_open)
-
-        btn_clip = Gtk.Button(label="Live Clipboard: Contour + Marks (Ctrl+C → Ctrl+V)")
+        btn_clip = Gtk.Button(label="Clipboard: Contour + Marks")
+        btn_clip.set_hexpand(True)
         btn_clip.connect("clicked", lambda *_: self._on_clipboard_contour_and_marks())
-        box.append(btn_clip)
+        row_top.append(btn_open)
+        row_top.append(btn_clip)
+        box.append(row_top)
 
-        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        b_contour = Gtk.Button(label="1. Trace Contour (TraceLayer)")
+        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        b_contour = Gtk.Button(label="1. Trace Contour")
         b_contour.set_hexpand(True)
         b_contour.connect("clicked", lambda *_: self._on_trace_contour())
-        b_marks = Gtk.Button(label="2. Add Marks (MarkLayer)")
+        b_marks = Gtk.Button(label="2. Add Marks")
         b_marks.set_hexpand(True)
         b_marks.connect("clicked", lambda *_: self._on_add_marks())
         row1.append(b_contour)
         row1.append(b_marks)
         box.append(row1)
 
-        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        b_load_contour = Gtk.Button(label="3. Load Contour into Preview")
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        b_load_contour = Gtk.Button(label="3. Load Contour")
         b_load_contour.set_hexpand(True)
         b_load_contour.connect("clicked", lambda *_: self._reload_active_doc(contour_mode=True))
-        b_load_all = Gtk.Button(label="Load All Paths Directly")
+        b_load_all = Gtk.Button(label="Load All Paths")
         b_load_all.set_hexpand(True)
         b_load_all.connect("clicked", lambda *_: self._reload_active_doc(contour_mode=False))
         row2.append(b_load_contour)
         row2.append(b_load_all)
         box.append(row2)
 
-        lbl2 = Gtk.Label(label="Layer Cleanup (active document)", xalign=0.0)
-        lbl2.add_css_class("heading")
-        lbl2.set_margin_top(8)
-        box.append(lbl2)
-
-        row3 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        b_del_trace = Gtk.Button(label="Delete TraceLayer")
+        row3 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        b_del_trace = Gtk.Button(label="Del TraceLayer")
         b_del_trace.set_hexpand(True)
         b_del_trace.connect("clicked", lambda *_: self._on_delete_layer("TraceLayer"))
-        b_del_marks = Gtk.Button(label="Delete MarkLayer")
+        b_del_marks = Gtk.Button(label="Del MarkLayer")
         b_del_marks.set_hexpand(True)
         b_del_marks.connect("clicked", lambda *_: self._on_delete_layer("MarkLayer"))
         row3.append(b_del_trace)
         row3.append(b_del_marks)
         box.append(row3)
 
-        tip = Gtk.Label(
-            label="Tip: Open your .tdraw or .cdr file here, click 'Open in TraceDraw' to edit,\n"
-                  "and press Ctrl+S in TraceDraw — UniversalCut auto-reloads the preview.",
-            xalign=0.0,
-            wrap=True,
-        )
-        tip.set_margin_top(10)
-        box.append(tip)
+        # Quick-Access Folder (.svg / .plt)
+        qf_frame = Gtk.Frame(label="Quick Access (.svg / .plt)")
+        qf_frame.set_vexpand(True)
+        qf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        qf_box.set_margin_top(4)
+        qf_box.set_margin_bottom(4)
+        qf_box.set_margin_start(6)
+        qf_box.set_margin_end(6)
+        qf_frame.set_child(qf_box)
+
+        qf_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._lbl_quick_folder = Gtk.Label(label="(No folder selected)", xalign=0.0)
+        self._lbl_quick_folder.set_ellipsize(2)  # PANGO_ELLIPSIZE_MIDDLE
+        self._lbl_quick_folder.set_hexpand(True)
+        btn_pick_folder = Gtk.Button(label="Folder...")
+        btn_pick_folder.connect("clicked", lambda *_: self._on_pick_quick_folder())
+        btn_ref_folder = Gtk.Button(label="↻")
+        btn_ref_folder.set_tooltip_text("Refresh file list")
+        btn_ref_folder.connect("clicked", lambda *_: self._refresh_quick_folder())
+        qf_bar.append(self._lbl_quick_folder)
+        qf_bar.append(btn_pick_folder)
+        qf_bar.append(btn_ref_folder)
+        qf_box.append(qf_bar)
+
+        qf_scroll = Gtk.ScrolledWindow()
+        qf_scroll.set_vexpand(True)
+        qf_scroll.set_min_content_height(130)
+        qf_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._quick_list = Gtk.ListBox()
+        self._quick_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._quick_list.connect("row-activated", self._on_quick_file_activated)
+        self._quick_list.connect("row-selected", self._on_quick_file_selected)
+        qf_scroll.set_child(self._quick_list)
+        qf_box.append(qf_scroll)
+
+        box.append(qf_frame)
         return box
 
+    def _on_pick_quick_folder(self) -> None:
+        dialog = Gtk.FileDialog(title="Select Quick-Access Folder (.svg / .plt)")
+        if self._quick_folder and self._quick_folder.is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(self._quick_folder)))
+
+        def on_done(dlg, res):
+            try:
+                f = dlg.select_folder_finish(res)
+                if f and f.get_path():
+                    self._quick_folder = Path(f.get_path())
+                    self._settings.quick_folder = str(self._quick_folder)
+                    self._refresh_quick_folder()
+            except GLib.Error:
+                pass
+
+        dialog.select_folder(self, None, on_done)
+
+    def _refresh_quick_folder(self) -> None:
+        while True:
+            row = self._quick_list.get_row_at_index(0)
+            if row is None:
+                break
+            self._quick_list.remove(row)
+        self._quick_files = []
+
+        if not self._quick_folder or not self._quick_folder.is_dir():
+            self._lbl_quick_folder.set_text("(No folder selected)")
+            return
+
+        self._lbl_quick_folder.set_text(str(self._quick_folder))
+        try:
+            files = sorted(
+                (
+                    p for p in self._quick_folder.iterdir()
+                    if p.is_file() and p.suffix.lower() in (".svg", ".plt", ".hpgl")
+                ),
+                key=lambda p: p.name.lower(),
+            )
+        except OSError as exc:
+            self._log(f"Folder read error: {exc}")
+            return
+
+        self._quick_files = files
+        for p in files:
+            lbl = Gtk.Label(label=p.name, xalign=0.0)
+            lbl.set_ellipsize(2)
+            row = Gtk.ListBoxRow()
+            row.set_child(lbl)
+            self._quick_list.append(row)
+
+    def _on_quick_file_selected(self, _lb: Gtk.ListBox, row: Optional[Gtk.ListBoxRow]) -> None:
+        if row is None:
+            return
+        idx = row.get_index()
+        if 0 <= idx < len(self._quick_files):
+            self._set_active_document(self._quick_files[idx], load_now=True)
+
+    def _on_quick_file_activated(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        self._on_quick_file_selected(_lb, row)
+
     def _build_cut_tab(self) -> Gtk.Widget:
-        grid = Gtk.Grid(column_spacing=8, row_spacing=6)
-        grid.set_margin_top(10)
-        grid.set_margin_bottom(10)
-        grid.set_margin_start(10)
-        grid.set_margin_end(10)
+        grid = Gtk.Grid(column_spacing=6, row_spacing=4)
+        grid.set_margin_top(6)
+        grid.set_margin_bottom(6)
+        grid.set_margin_start(6)
+        grid.set_margin_end(6)
 
         self._chk_rotate90 = Gtk.CheckButton(label="Rotate 90°")
         self._chk_mirror_x = Gtk.CheckButton(label="Mirror X (HTV)")
@@ -322,11 +424,11 @@ class MainWindow(Gtk.ApplicationWindow):
         return grid
 
     def _build_calib_tab(self) -> Gtk.Widget:
-        grid = Gtk.Grid(column_spacing=8, row_spacing=8)
-        grid.set_margin_top(10)
-        grid.set_margin_bottom(10)
-        grid.set_margin_start(10)
-        grid.set_margin_end(10)
+        grid = Gtk.Grid(column_spacing=6, row_spacing=5)
+        grid.set_margin_top(6)
+        grid.set_margin_bottom(6)
+        grid.set_margin_start(6)
+        grid.set_margin_end(6)
 
         grid.attach(Gtk.Label(label="Calib Offset X (mm):", xalign=0.0), 0, 0, 1, 1)
         self._sp_cal_ox = self._make_spin(0.0, -50, 50, 0.1, 2)
@@ -362,11 +464,11 @@ class MainWindow(Gtk.ApplicationWindow):
         return grid
 
     def _build_marks_tab(self) -> Gtk.Widget:
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        outer.set_margin_top(10)
-        outer.set_margin_bottom(10)
-        outer.set_margin_start(10)
-        outer.set_margin_end(10)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        outer.set_margin_top(6)
+        outer.set_margin_bottom(6)
+        outer.set_margin_start(6)
+        outer.set_margin_end(6)
 
         # Profile bar
         prof_frame = Gtk.Frame(label="Mark & Contour Profiles")
@@ -491,11 +593,11 @@ class MainWindow(Gtk.ApplicationWindow):
         self._log(f"Deleted mark profile: {name}")
 
     def _build_output_tab(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_margin_top(10)
-        box.set_margin_bottom(10)
-        box.set_margin_start(10)
-        box.set_margin_end(10)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
 
         self._rb_usb = Gtk.CheckButton(label="USB Direct (/dev/usb/lp*)")
         self._rb_serial = Gtk.CheckButton(label="Serial / Virtual COM (/dev/ttyUSB*, ttyACM*)", group=self._rb_usb)
@@ -614,6 +716,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _sync_ui_to_settings(self) -> AppSettings:
         s = self._settings
         s.last_document = str(self._active_doc) if self._active_doc else ""
+        s.quick_folder = str(self._quick_folder) if self._quick_folder else ""
         s.auto_reload = self._chk_auto_reload.get_active()
         s.rotate_90 = self._chk_rotate90.get_active()
         s.mirror_x = self._chk_mirror_x.get_active()

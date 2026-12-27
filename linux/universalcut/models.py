@@ -73,6 +73,7 @@ class ProcessedJob:
 @dataclass
 class AppSettings:
     last_document: str = ""
+    quick_folder: str = ""
     auto_reload: bool = True
 
     # Registration marks (mm)
@@ -183,6 +184,7 @@ class AppSettings:
             return default
 
         s.last_document = get_str("LastDocument", s.last_document)
+        s.quick_folder = get_str("QuickFolder", s.quick_folder)
         s.auto_reload = get_bool("AutoReload", s.auto_reload)
 
         s.mark_size_mm = get_dbl("MarkSizeMm", s.mark_size_mm)
@@ -244,6 +246,7 @@ class AppSettings:
         lines = [
             "[UniversalCut]",
             f"LastDocument={self.last_document or ''}",
+            f"QuickFolder={self.quick_folder or ''}",
             f"AutoReload={b(self.auto_reload)}",
             f"MarkSizeMm={f(self.mark_size_mm)}",
             f"MarkOffsetXMm={f(self.mark_offset_x_mm)}",
